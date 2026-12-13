@@ -29,31 +29,31 @@ function useLoad<T>(loader: () => Promise<T>, deps: unknown[]) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const loaderRef = useRef(loader);
-  loaderRef.current = loader;
-  const reload = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await loaderRef.current();
-      setData(result);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load.");
-    } finally {
-      setLoading(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
+  const [nonce, setNonce] = useState(0);
+  const reload = useCallback(() => setNonce((n) => n + 1), []);
   useEffect(() => {
     let cancelled = false;
     const t = window.setTimeout(() => {
-      if (!cancelled) void reload();
+      if (cancelled) return;
+      setLoading(true);
+      setError(null);
+      loader()
+        .then((result) => {
+          if (!cancelled) setData(result);
+        })
+        .catch((e: unknown) => {
+          if (!cancelled) setError(e instanceof Error ? e.message : "Could not load.");
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
     }, 0);
     return () => {
       cancelled = true;
       window.clearTimeout(t);
     };
-  }, [reload]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [...deps, nonce]);
   return { data, error, loading, reload, setData };
 }
 
@@ -536,13 +536,20 @@ function EditProfileModal({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (open) {
+    if (!open) return;
+    let cancelled = false;
+    const t = window.setTimeout(() => {
+      if (cancelled) return;
       setDisplayName(me.displayName);
       setBio(me.bio);
       setLink(me.link);
       setAvatarColor(me.avatarColor);
       setError(null);
-    }
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
   }, [open, me]);
 
   const save = async () => {
@@ -1146,13 +1153,21 @@ export function SettingsView({ me, nav }: { me: MeUser; nav: Nav }) {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    setDisplayName(me.displayName);
-    setBio(me.bio);
-    setLink(me.link);
-    setAvatarColor(me.avatarColor);
-    setIsPrivate(me.isPrivate);
-    setHideCounts(me.hideCounts);
-    setNotify(me.notifications);
+    let cancelled = false;
+    const t = window.setTimeout(() => {
+      if (cancelled) return;
+      setDisplayName(me.displayName);
+      setBio(me.bio);
+      setLink(me.link);
+      setAvatarColor(me.avatarColor);
+      setIsPrivate(me.isPrivate);
+      setHideCounts(me.hideCounts);
+      setNotify(me.notifications);
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
   }, [me]);
 
   const saveProfile = async () => {

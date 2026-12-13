@@ -99,14 +99,13 @@ async function main() {
 
   // Auth: login demo user
   const jar = new Jar();
-  let me;
   {
     const r = await jar.fetch("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({ email: "nova@weave.test", password: "Demo1234!" }),
     });
     check("login 200", r.status === 200 && r.body.user?.username === "nova_builds", `got ${r.status}`);
-    me = r.body.user;
+    check("login returns self payload (email + prefs)", r.body.user?.email === "nova@weave.test" && r.body.user?.notifications?.likes === true);
     check("no leak in login", noLeak(r.body));
     const cookie = [...jar.cookies.entries()].find(([k]) => k.includes("session"));
     check("session cookie set", Boolean(cookie));
@@ -122,12 +121,10 @@ async function main() {
   }
 
   // Feed foryou + pagination walk
-  let firstPostId;
   {
     const r = await jar.fetch("/api/feed?tab=foryou&limit=5");
     check("feed foryou 200", r.status === 200 && Array.isArray(r.body.posts), `got ${r.status}`);
     check("feed page size <=5", r.body.posts.length <= 5);
-    firstPostId = r.body.posts[0]?.id;
     const seen = new Set(r.body.posts.map((p) => p.id));
     let cursor = r.body.nextCursor;
     let pages = 0;

@@ -1,11 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { api, formatCount } from "@/components/api";
 import type { MeUser, Topic, User, View } from "@/components/types";
 import { AuthScreen } from "@/components/AuthScreen";
 import { Composer, type ComposerTarget } from "@/components/Composer";
-import { FollowButton } from "@/components/PostCard";
 import {
   ActivityView,
   DraftsView,
@@ -18,7 +17,7 @@ import {
   TopicView,
   UserRow,
 } from "@/components/Views";
-import { Avatar, Button, IconButton, Menu, MenuItem, Modal, Toasts, useToast } from "@/components/ui";
+import { Avatar, IconButton, Menu, MenuItem, Modal, Toasts, useToast } from "@/components/ui";
 import {
   ActivityIcon,
   ComposeIcon,
@@ -33,6 +32,36 @@ import {
   SunIcon,
   WeaveMark,
 } from "@/components/icons";
+
+type RailItem = {
+  id: string;
+  label: string;
+  icon: React.ReactNode;
+  active: boolean;
+  onClick: () => void;
+  badge?: number;
+};
+
+const RailButton = memo(function RailButton({ item }: { item: RailItem }) {
+  return (
+    <button
+      type="button"
+      onClick={item.onClick}
+      aria-label={item.label}
+      aria-current={item.active ? "page" : undefined}
+      className={`relative flex h-12 w-12 items-center justify-center rounded-2xl transition-colors focus-visible:outline-2 ${
+        item.active ? "text-text-primary" : "text-text-secondary hover:bg-bg-hover hover:text-text-primary"
+      }`}
+    >
+      {item.icon}
+      {item.badge ? (
+        <span className="absolute top-1 right-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-danger px-1 text-[11px] font-bold text-white">
+          {item.badge > 9 ? "9+" : item.badge}
+        </span>
+      ) : null}
+    </button>
+  );
+});
 
 function useTheme() {
   const [dark, setDark] = useState(false);
@@ -139,8 +168,12 @@ export default function WeaveApp() {
 
   const navigate = useCallback((next: View) => {
     setView(next);
-    scrollRef.current?.scrollTo({ top: 0 });
   }, []);
+
+  // Reset scroll on view change (effect context — refs are legal here).
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, [view]);
 
   const nav = {
     openPost: (id: string) => navigate({ kind: "post", id }),
@@ -195,7 +228,7 @@ export default function WeaveApp() {
     );
   }
 
-  const railItems: { id: string; label: string; icon: React.ReactNode; active: boolean; onClick: () => void; badge?: number }[] = [
+  const railItems: RailItem[] = [
     {
       id: "home",
       label: "Home",
@@ -281,23 +314,7 @@ export default function WeaveApp() {
         </button>
         <nav className="flex flex-col items-center gap-1.5" aria-label="Primary">
           {railItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={item.onClick}
-              aria-label={item.label}
-              aria-current={item.active ? "page" : undefined}
-              className={`relative flex h-12 w-12 items-center justify-center rounded-2xl transition-colors focus-visible:outline-2 ${
-                item.active ? "text-text-primary" : "text-text-secondary hover:bg-bg-hover hover:text-text-primary"
-              }`}
-            >
-              {item.icon}
-              {item.badge ? (
-                <span className="absolute top-1 right-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-danger px-1 text-[11px] font-bold text-white">
-                  {item.badge > 9 ? "9+" : item.badge}
-                </span>
-              ) : null}
-            </button>
+            <RailButton key={item.id} item={item} />
           ))}
         </nav>
         <span className="flex-1" />
@@ -425,23 +442,7 @@ export default function WeaveApp() {
         aria-label="Primary mobile"
       >
         {railItems.slice(0, 5).map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={item.onClick}
-            aria-label={item.label}
-            aria-current={item.active ? "page" : undefined}
-            className={`relative flex h-11 w-11 items-center justify-center rounded-2xl focus-visible:outline-2 ${
-              item.active ? "text-text-primary" : "text-text-secondary"
-            }`}
-          >
-            {item.icon}
-            {item.badge ? (
-              <span className="absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-0.5 text-[10px] font-bold text-white">
-                {item.badge > 9 ? "9+" : item.badge}
-              </span>
-            ) : null}
-          </button>
+          <RailButton key={item.id} item={item} />
         ))}
       </nav>
 

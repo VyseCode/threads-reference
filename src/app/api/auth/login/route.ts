@@ -5,7 +5,7 @@ import { User } from "@/lib/models";
 import { ApiError, handleError, ok, readJson } from "@/lib/api";
 import { SESSION_COOKIE, sessionCookieOptions, signSession } from "@/lib/auth";
 import { loginSchema } from "@/lib/schemas";
-import { publicUser } from "@/lib/serialize";
+import { selfUser } from "@/lib/serialize";
 
 export async function POST(request: Request) {
   try {
@@ -21,7 +21,7 @@ export async function POST(request: Request) {
     const cookieStore = await cookies();
     cookieStore.set(SESSION_COOKIE, token, sessionCookieOptions());
 
-    return ok({ user: publicUser(user) });
+    return ok({ user: selfUser(user) });
   } catch (error) {
     return handleError(error);
   }

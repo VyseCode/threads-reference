@@ -5,7 +5,7 @@ import { User } from "@/lib/models";
 import { ApiError, handleError, ok, readJson } from "@/lib/api";
 import { SESSION_COOKIE, sessionCookieOptions, signSession } from "@/lib/auth";
 import { registerSchema } from "@/lib/schemas";
-import { publicUser } from "@/lib/serialize";
+import { selfUser } from "@/lib/serialize";
 import { makeSeedKey } from "@/lib/services";
 
 export async function POST(request: Request) {
@@ -47,7 +47,7 @@ export async function POST(request: Request) {
     const cookieStore = await cookies();
     cookieStore.set(SESSION_COOKIE, token, sessionCookieOptions());
 
-    return ok({ user: publicUser(user) }, 201);
+    return ok({ user: selfUser(user) }, 201);
   } catch (error) {
     return handleError(error);
   }

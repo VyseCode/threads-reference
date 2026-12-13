@@ -29,6 +29,16 @@ export type PublicUser = {
   postCount: number;
 };
 
+/** Full self payload (login/register/me/settings): public fields + email + prefs. */
+export function selfUser(user: UserRecord & { _id: Types.ObjectId }) {
+  return {
+    ...publicUser(user),
+    email: user.email,
+    hideCounts: user.hideCounts,
+    notifications: user.notifications,
+  };
+}
+
 export function publicUser(user: UserRecord & { _id: Types.ObjectId }): PublicUser {
   return {
     id: user._id.toString(),

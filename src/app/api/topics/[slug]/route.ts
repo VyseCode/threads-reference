@@ -3,7 +3,6 @@ import { getSession } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import { ApiError } from "@/lib/api";
 import { Post, Topic, TopicPost } from "@/lib/models";
-import { oid } from "@/lib/serialize";
 import { hydratePosts } from "@/lib/services";
 
 type Ctx = { params: Promise<{ slug: string }> };

@@ -459,38 +459,38 @@ export async function getFeed(
     filter.authorId = { $in: ids };
   }
 
+  // Private-author filtering: exclude private authors the viewer does not
+  // follow (and is not) BEFORE pagination so pages never come back short.
+  // Bounded: one author lookup + one follow lookup, then a single $nin filter.
+  const privateAuthors = (await User.find({ isPrivate: true, _id: { $ne: oid(viewerId) } })
+    .select("_id")
+    .lean()) as LeanUser[];
+  if (privateAuthors.length > 0) {
+    const followed = await Follow.find({
+      followerId: oid(viewerId),
+      followingId: { $in: privateAuthors.map((a) => a._id) },
+    })
+      .select("followingId")
+      .lean();
+    const allowed = new Set(followed.map((f) => f.followingId.toString()));
+    const blocked = privateAuthors
+      .map((a) => a._id.toString())
+      .filter((id) => !allowed.has(id));
+    if (blocked.length > 0) {
+      filter.authorId = filter.authorId
+        ? { $in: (filter.authorId as { $in: Types.ObjectId[] }).$in.filter((id) => !blocked.includes(id.toString())) }
+        : { $nin: blocked.map(oid) };
+    }
+  }
+
   const rows = (await Post.find(filter)
     .select(POST_PROJECTION)
     .sort({ createdAt: -1, _id: -1 })
     .limit(limit + 1)
     .lean()) as LeanPost[];
 
-  // Private-author filtering (bounded: check authors in one query).
-  let visible = rows;
-  if (rows.length > 0) {
-    const authorIds = [...new Set(rows.map((r) => r.authorId.toString()))];
-    const authors = (await User.find({ _id: { $in: authorIds.map(oid) } })
-      .select("isPrivate")
-      .lean()) as LeanUser[];
-    const privateIds = new Set(
-      authors.filter((a) => a.isPrivate && a._id.toString() !== viewerId).map((a) => a._id.toString()),
-    );
-    if (privateIds.size > 0) {
-      const followed = await Follow.find({
-        followerId: oid(viewerId),
-        followingId: { $in: [...privateIds].map(oid) },
-      })
-        .select("followingId")
-        .lean();
-      const allowedPrivate = new Set(followed.map((f) => f.followingId.toString()));
-      visible = rows.filter(
-        (r) => !privateIds.has(r.authorId.toString()) || allowedPrivate.has(r.authorId.toString()),
-      );
-    }
-  }
-
-  const hasMore = visible.length > limit;
-  const page = hasMore ? visible.slice(0, limit) : visible;
+  const hasMore = rows.length > limit;
+  const page = hasMore ? rows.slice(0, limit) : rows;
   const last = page[page.length - 1];
   return {
     posts: await hydratePosts(page, viewerId),
@@ -609,11 +609,15 @@ export async function getProfilePosts(
 ): Promise<{ user: ReturnType<typeof publicUser>; posts: HydratedPost[]; nextCursor: string | null }> {
   await connectDB();
   const user = await requireUserByUsername(username);
+  // Private accounts: non-followers get an empty list (UI shows the lock state).
+  if (!(await canViewAuthorPosts(user, viewerId))) {
+    return { user: publicUser(user), posts: [], nextCursor: null };
+  }
   const cursor: Cursor | null = decodeCursor(cursorRaw);
   const base = cursorFilter(cursor);
 
   if (tab === "reposts") {
-    const reposts = await Repost.find({ userId: user._id })
+    const reposts = await Repost.find({ userId: user._id, ...cursorFilter(cursor) })
       .sort({ createdAt: -1, _id: -1 })
       .limit(limit + 1)
       .lean();

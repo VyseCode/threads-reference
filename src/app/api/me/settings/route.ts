@@ -3,7 +3,7 @@ import { requireSession } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import { User } from "@/lib/models";
 import { settingsUpdateSchema } from "@/lib/schemas";
-import { publicUser } from "@/lib/serialize";
+import { selfUser } from "@/lib/serialize";
 
 export async function PATCH(request: Request) {
   try {
@@ -22,14 +22,7 @@ export async function PATCH(request: Request) {
     if (body.notifyReposts !== undefined) n.reposts = body.notifyReposts;
     user.notifications = n;
     await user.save();
-    return ok({
-      user: {
-        ...publicUser(user),
-        email: user.email,
-        hideCounts: user.hideCounts,
-        notifications: user.notifications,
-      },
-    });
+    return ok({ user: selfUser(user) });
   } catch (error) {
     return handleError(error);
   }
