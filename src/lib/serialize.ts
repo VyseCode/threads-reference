@@ -105,7 +105,7 @@ export function hydratePost(
   viewerId: string | null,
   quote: HydratedPost | null = null,
 ): HydratedPost {
-  const author = authors.get(post.authorId.toString()) ?? null;
+  const author = post.authorId ? (authors.get(post.authorId.toString()) ?? null) : null;
   return {
     id: post._id.toString(),
     content: post.content,
@@ -126,7 +126,7 @@ export function hydratePost(
     author: author ? publicAuthor(author) : null,
     likedByMe: likedIds.has(post._id.toString()),
     repostedByMe: repostedIds.has(post._id.toString()),
-    isMine: viewerId !== null && post.authorId.toString() === viewerId,
+    isMine: viewerId !== null && post.authorId?.toString() === viewerId,
     quote,
   };
 }

@@ -28,7 +28,7 @@ type SeedUser = {
 
 const seedUsers: SeedUser[] = [
   { seedKey: "user-nova", username: "nova_builds", displayName: "Nova Reyes", email: "nova@weave.test", avatarColor: "#2563eb", bio: "Building in public. Next.js + MongoDB, one thread at a time.", link: "nova.example" },
-  { seedKey: "user-mira", username: "mira.codes", displayName: "Mira Chen", email: "mira@weave.test", avatarColor: "#db2777", bio: "Frontend dev. Design systems, motion, and very opinionated CSS.", link: "mira.example" },
+  { seedKey: "user-mira", username: "mira_codes", displayName: "Mira Chen", email: "mira@weave.test", avatarColor: "#db2777", bio: "Frontend dev. Design systems, motion, and very opinionated CSS.", link: "mira.example" },
   { seedKey: "user-eli", username: "eli_ships", displayName: "Eli Morgan", email: "eli@weave.test", avatarColor: "#059669", bio: "Backend + infra. Indexes are a love language.", link: "" },
   { seedKey: "user-noor", username: "noor_ops", displayName: "Noor Patel", email: "noor@weave.test", avatarColor: "#d97706", bio: "Ops lead. Keeping the servers green so you don't have to.", link: "noor.example" },
   { seedKey: "user-ada", username: "ada_writes", displayName: "Ada Okafor", email: "ada@weave.test", avatarColor: "#7c3aed", bio: "Writer. Essays on technology, care work, and slow internet.", link: "ada.example" },

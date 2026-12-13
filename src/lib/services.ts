@@ -86,7 +86,11 @@ export async function hydratePosts(
   viewerId: string | null,
 ): Promise<HydratedPost[]> {
   if (posts.length === 0) return [];
-  const authorIds = [...new Set(posts.map((p) => p.authorId.toString()))];
+  const authorIds = [
+    ...new Set(
+      posts.map((p) => p.authorId?.toString()).filter((v): v is string => Boolean(v)),
+    ),
+  ];
   const quoteIds = [
     ...new Set(
       posts

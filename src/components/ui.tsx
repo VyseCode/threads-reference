@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { initials } from "@/lib/serialize";
+import { initials } from "@/components/api";
 import { CloseIcon } from "@/components/icons";
 
 /* ---------- Avatar ---------- */
