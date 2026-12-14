@@ -1,5 +1,5 @@
 import { Types } from "mongoose";
-import type { PostRecord, UserRecord } from "@/lib/models";
+import type { PollRecord, PostRecord, UserRecord } from "@/lib/models";
 
 export function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -70,6 +70,20 @@ export function publicAuthor(user: UserRecord & { _id: Types.ObjectId }): Public
   };
 }
 
+export type HydratedPoll = {
+  options: string[];
+  voteCounts: number[];
+  totalVotes: number;
+  endsAt: string;
+  expired: boolean;
+  /** Percentages per option (sum to 100 when totalVotes > 0); null until results are visible. */
+  percentages: number[] | null;
+  /** The viewer's chosen option index, or null when they have not voted. */
+  myVote: number | null;
+  /** True once results may be shown: viewer voted, poll expired, or viewer is the author. */
+  showResults: boolean;
+};
+
 export type HydratedPost = {
   id: string;
   content: string;
@@ -80,6 +94,7 @@ export type HydratedPost = {
   topicSlugs: string[];
   altText: string;
   spoiler: boolean;
+  poll: HydratedPoll | null;
   hidden: boolean;
   likeCount: number;
   replyCount: number;
@@ -97,6 +112,47 @@ export type HydratedPost = {
 
 type LeanPost = PostRecord & { _id: Types.ObjectId; createdAt: Date };
 
+/**
+ * Integer percentages that always sum to 100 (largest-remainder rounding).
+ * Returns zeros when there are no votes so JSON never carries NaN/Infinity.
+ */
+export function pollPercentages(voteCounts: number[], totalVotes: number): number[] {
+  if (totalVotes <= 0 || voteCounts.length === 0) return voteCounts.map(() => 0);
+  const raw = voteCounts.map((c) => (c / totalVotes) * 100);
+  const floors = raw.map((r) => Math.floor(r));
+  let remainder = 100 - floors.reduce((a, b) => a + b, 0);
+  const order = raw
+    .map((r, i) => ({ i, frac: r - Math.floor(r) }))
+    .sort((a, b) => b.frac - a.frac);
+  for (const entry of order) {
+    if (remainder <= 0) break;
+    floors[entry.i] += 1;
+    remainder -= 1;
+  }
+  return floors;
+}
+
+export function hydratePoll(
+  poll: PollRecord,
+  myVote: number | null,
+  isAuthor: boolean,
+  now: Date = new Date(),
+): HydratedPoll {
+  const endsAt = poll.endsAt instanceof Date ? poll.endsAt : new Date(poll.endsAt);
+  const expired = endsAt.getTime() <= now.getTime();
+  const showResults = expired || myVote !== null || isAuthor;
+  return {
+    options: poll.options,
+    voteCounts: poll.voteCounts,
+    totalVotes: poll.totalVotes,
+    endsAt: endsAt.toISOString(),
+    expired,
+    percentages: showResults ? pollPercentages(poll.voteCounts, poll.totalVotes) : null,
+    myVote,
+    showResults,
+  };
+}
+
 export function hydratePost(
   post: LeanPost,
   authors: Map<string, UserRecord & { _id: Types.ObjectId }>,
@@ -104,6 +160,7 @@ export function hydratePost(
   repostedIds: Set<string>,
   viewerId: string | null,
   quote: HydratedPost | null = null,
+  pollVotes: Map<string, number> = new Map(),
 ): HydratedPost {
   const author = post.authorId ? (authors.get(post.authorId.toString()) ?? null) : null;
   return {
@@ -116,6 +173,13 @@ export function hydratePost(
     topicSlugs: post.topicSlugs,
     altText: post.altText,
     spoiler: post.spoiler,
+    poll: post.poll
+      ? hydratePoll(
+          post.poll,
+          pollVotes.get(post._id.toString()) ?? null,
+          viewerId !== null && post.authorId?.toString() === viewerId,
+        )
+      : null,
     hidden: post.hidden,
     likeCount: post.likeCount,
     replyCount: post.replyCount,
@@ -142,6 +206,7 @@ export function deletedPlaceholder(id: string): HydratedPost {
     topicSlugs: [],
     altText: "",
     spoiler: false,
+    poll: null,
     hidden: false,
     likeCount: 0,
     replyCount: 0,

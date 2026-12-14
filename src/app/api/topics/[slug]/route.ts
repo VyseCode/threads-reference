@@ -26,7 +26,7 @@ export async function GET(_request: Request, ctx: Ctx) {
     const arcIds = arcRows.map((r) => r.postId);
     const arcPosts = arcIds.length
       ? await Post.find({ _id: { $in: arcIds }, hidden: false })
-          .select("authorId content parentId rootId quoteOfId depth topicSlugs altText spoiler hidden likeCount replyCount repostCount quoteCount viewCount createdAt")
+          .select("authorId content parentId rootId quoteOfId depth topicSlugs altText spoiler poll hidden likeCount replyCount repostCount quoteCount viewCount createdAt")
           .lean()
       : [];
     const arcById = new Map(arcPosts.map((p) => [p._id.toString(), p]));
@@ -35,7 +35,7 @@ export async function GET(_request: Request, ctx: Ctx) {
       .filter(Boolean) as typeof arcPosts;
 
     const recent = await Post.find({ topicSlugs: topic.slug, hidden: false })
-      .select("authorId content parentId rootId quoteOfId depth topicSlugs altText spoiler hidden likeCount replyCount repostCount quoteCount viewCount createdAt")
+      .select("authorId content parentId rootId quoteOfId depth topicSlugs altText spoiler poll hidden likeCount replyCount repostCount quoteCount viewCount createdAt")
       .sort({ createdAt: -1, _id: -1 })
       .limit(20)
       .lean();
