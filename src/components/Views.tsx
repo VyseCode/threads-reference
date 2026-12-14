@@ -7,6 +7,7 @@ import { Avatar, Button, EmptyState, ErrorState, Field, Modal, PostSkeleton, Swi
 import { PostCard, FollowButton } from "@/components/PostCard";
 import { Composer, type ComposerTarget } from "@/components/Composer";
 import {
+  BookmarkIcon,
   CheckIcon,
   ChevronDownIcon,
   EyeIcon,
@@ -1032,6 +1033,92 @@ export function DraftsView({ nav }: { nav: Nav }) {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+/* ---------------- Saved (bookmarks) ---------------- */
+export function SavedView({ nav }: { nav: Nav }) {
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(
+    async (nextCursor: string | null, append: boolean) => {
+      if (append) setLoadingMore(true);
+      else setLoading(true);
+      setError(null);
+      try {
+        const params = new URLSearchParams({ limit: "20" });
+        if (nextCursor) params.set("cursor", nextCursor);
+        const res = await api<{ posts: Post[]; nextCursor: string | null }>(
+          `/api/me/bookmarks?${params.toString()}`,
+        );
+        setPosts((prev) => (append ? [...prev, ...res.posts] : res.posts));
+        setCursor(res.nextCursor);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Could not load your saved posts.");
+      } finally {
+        setLoading(false);
+        setLoadingMore(false);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    const t = window.setTimeout(() => {
+      if (!cancelled) void load(null, false);
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [load]);
+
+  const handlers = postHandlers(nav, undefined, (id) =>
+    setPosts((prev) => prev.filter((p) => p.id !== id)),
+  );
+
+  return (
+    <div>
+      <div className="flex items-center gap-2 border-b border-border-subtle px-5 py-4">
+        <BookmarkIcon size={22} />
+        <h1 className="text-[20px] font-bold text-text-primary">Saved</h1>
+      </div>
+      <p className="border-b border-border-subtle px-5 py-3 text-sm text-text-secondary">
+        Posts you bookmarked, newest first. Only you can see this list — saves
+        are private and never shown as public counts.
+      </p>
+      {loading ? (
+        <div>
+          <PostSkeleton />
+          <PostSkeleton />
+        </div>
+      ) : error ? (
+        <ErrorState message={error} onRetry={() => void load(null, false)} />
+      ) : posts.length === 0 ? (
+        <EmptyState
+          title="Nothing saved yet"
+          body="Tap the bookmark icon on any post to keep it here for later."
+        />
+      ) : (
+        <div className="divide-y divide-border-subtle">
+          {posts.map((post) => (
+            <PostCard key={post.id} post={post} handlers={handlers} showThreadLine={post.replyCount > 0} />
+          ))}
+        </div>
+      )}
+      {cursor ? (
+        <div className="flex justify-center py-5">
+          <Button variant="secondary" onClick={() => void load(cursor, true)} loading={loadingMore}>
+            Load more
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }

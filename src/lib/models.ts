@@ -94,6 +94,14 @@ export type TopicPostRecord = {
   position: number;
 };
 
+export type BookmarkRecord = {
+  seedKey: string;
+  userId: Types.ObjectId;
+  postId: Types.ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
 export type DraftRecord = {
   seedKey: string;
   userId: Types.ObjectId;
@@ -248,6 +256,17 @@ const TopicPostSchema = new Schema<TopicPostRecord>(
 );
 TopicPostSchema.index({ topicSlug: 1, position: 1 }, { unique: true });
 
+const BookmarkSchema = new Schema<BookmarkRecord>(
+  {
+    seedKey: { type: String, required: true, unique: true, index: true },
+    userId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
+    postId: { type: Schema.Types.ObjectId, ref: "Post", required: true, index: true },
+  },
+  commonOptions,
+);
+BookmarkSchema.index({ userId: 1, postId: 1 }, { unique: true });
+BookmarkSchema.index({ userId: 1, createdAt: -1, _id: -1 });
+
 const DraftSchema = new Schema<DraftRecord>(
   {
     seedKey: { type: String, required: true, unique: true, index: true },
@@ -283,3 +302,6 @@ export const TopicPost: Model<TopicPostRecord> =
   model<TopicPostRecord>("TopicPost", TopicPostSchema);
 export const Draft: Model<DraftRecord> =
   (models.Draft as Model<DraftRecord>) ?? model<DraftRecord>("Draft", DraftSchema);
+export const Bookmark: Model<BookmarkRecord> =
+  (models.Bookmark as Model<BookmarkRecord>) ??
+  model<BookmarkRecord>("Bookmark", BookmarkSchema);

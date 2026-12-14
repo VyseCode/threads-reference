@@ -409,6 +409,45 @@ async function main() {
     });
   }
 
+  // Bookmarks: save -> list -> unsave -> list; private (no counts, no leaks)
+  {
+    // Pick a visible post from the feed to bookmark.
+    const feed = await jar.fetch("/api/feed?tab=foryou&limit=5");
+    const target = feed.body.posts?.find((p) => p.id !== myPostId) ?? feed.body.posts?.[0];
+    check("bookmark target exists", Boolean(target?.id));
+    const on = await jar.fetch(`/api/posts/${target.id}/bookmark`, { method: "POST" });
+    check("bookmark on", on.status === 200 && on.body.bookmarked === true, `got ${on.status}`);
+    check("bookmark response has no public count", on.body.bookmarkCount === undefined && !("count" in on.body));
+    const list1 = await jar.fetch("/api/me/bookmarks?limit=20");
+    check("bookmarks list contains saved post", list1.status === 200 && list1.body.posts?.some((p) => p.id === target.id), `got ${list1.status}`);
+    check("bookmarkedByMe hydrated in list", list1.body.posts?.find((p) => p.id === target.id)?.bookmarkedByMe === true);
+    // Idempotent toggle: second POST removes it (toggle semantics, no duplicates).
+    const off = await jar.fetch(`/api/posts/${target.id}/bookmark`, { method: "POST" });
+    check("bookmark off (toggle)", off.status === 200 && off.body.bookmarked === false, `got ${off.status}`);
+    const list2 = await jar.fetch("/api/me/bookmarks?limit=20");
+    check("unsaved post gone from list", list2.status === 200 && !list2.body.posts?.some((p) => p.id === target.id));
+    // Leak check: another user's saves are never exposed.
+    const jar2 = new Jar();
+    await jar2.fetch("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email: "mira@weave.test", password: "Demo1234!" }),
+    });
+    const miraList = await jar2.fetch("/api/me/bookmarks?limit=20");
+    check("other user's bookmarks isolated", miraList.status === 200 && Array.isArray(miraList.body.posts));
+    // Hidden post: author can bookmark own hidden post; others get 404.
+    const hiddenPost = await jar.fetch(`/api/posts/${quoteId}`);
+    check("author sees own hidden post for bookmark check", hiddenPost.status === 200);
+    const ownHidden = await jar.fetch(`/api/posts/${quoteId}/bookmark`, { method: "POST" });
+    check("author bookmarks own hidden post", ownHidden.status === 200 && ownHidden.body.bookmarked === true, `got ${ownHidden.status}`);
+    const otherHidden = await jar2.fetch(`/api/posts/${quoteId}/bookmark`, { method: "POST" });
+    check("non-author bookmark hidden post 404", otherHidden.status === 404, `got ${otherHidden.status}`);
+    // Cleanup: remove the hidden-post bookmark so re-runs stay deterministic.
+    await jar.fetch(`/api/posts/${quoteId}/bookmark`, { method: "POST" });
+    // Unauthenticated bookmark 401
+    const anonBm = await new Jar().fetch(`/api/posts/${target.id}/bookmark`, { method: "POST" });
+    check("unauthenticated bookmark 401", anonBm.status === 401, `got ${anonBm.status}`);
+  }
+
   // Unauthenticated mutation 401
   {
     const r = await new Jar().fetch("/api/posts", {

@@ -4,6 +4,7 @@ import { connectDB } from "@/lib/db";
 import { ApiError } from "@/lib/api";
 import { publish } from "@/lib/events";
 import {
+  Bookmark,
   Draft,
   Follow,
   Like,
@@ -12,6 +13,7 @@ import {
   Repost,
   Topic,
   User,
+  type BookmarkRecord,
   type NotificationRecord,
   type PostRecord,
   type UserRecord,
@@ -100,7 +102,7 @@ export async function hydratePosts(
   ];
   const allAuthorIds = [...new Set([...authorIds, ...quoteIds])];
 
-  const [authors, liked, reposted, quotes] = await Promise.all([
+  const [authors, liked, reposted, bookmarked, quotes] = await Promise.all([
     User.find({ _id: { $in: allAuthorIds.map(oid) } })
       .select("username displayName avatarColor")
       .lean(),
@@ -114,6 +116,14 @@ export async function hydratePosts(
       : Promise.resolve([]),
     viewerId
       ? Repost.find({
+          userId: oid(viewerId),
+          postId: { $in: posts.map((p) => p._id) },
+        })
+          .select("postId")
+          .lean()
+      : Promise.resolve([]),
+    viewerId
+      ? Bookmark.find({
           userId: oid(viewerId),
           postId: { $in: posts.map((p) => p._id) },
         })
@@ -134,6 +144,9 @@ export async function hydratePosts(
   const repostedIds = new Set(
     (reposted as { postId: Types.ObjectId }[]).map((r) => r.postId.toString()),
   );
+  const bookmarkedIds = new Set(
+    (bookmarked as { postId: Types.ObjectId }[]).map((b) => b.postId.toString()),
+  );
   const quoteMap = new Map<string, LeanPost>(
     (quotes as LeanPost[]).map((q) => [q._id.toString(), q]),
   );
@@ -144,10 +157,10 @@ export async function hydratePosts(
       const qid = post.quoteOfId.toString();
       const qp = quoteMap.get(qid);
       quote = qp
-        ? hydratePost(qp, authorMap, likedIds, repostedIds, viewerId)
+        ? hydratePost(qp, authorMap, likedIds, repostedIds, viewerId, null, bookmarkedIds)
         : deletedPlaceholder(qid);
     }
-    return hydratePost(post, authorMap, likedIds, repostedIds, viewerId, quote);
+    return hydratePost(post, authorMap, likedIds, repostedIds, viewerId, quote, bookmarkedIds);
   });
 }
 
@@ -361,6 +374,91 @@ export async function toggleRepost(
   return { reposted: true, repostCount: updated?.repostCount ?? post.repostCount + 1 };
 }
 
+/**
+ * Toggle a private bookmark. Save counts stay private by design — the
+ * response never exposes a global bookmark count. Visibility is enforced
+ * through loadVisiblePost, so hidden posts are bookmarkable only by their
+ * author and private-unfollowed posts 404 for everyone else.
+ */
+export async function toggleBookmark(
+  actorId: string,
+  postId: string,
+): Promise<{ bookmarked: boolean }> {
+  await connectDB();
+  await loadVisiblePost(postId, actorId);
+  const existing = await Bookmark.findOne({ userId: oid(actorId), postId: oid(postId) });
+  if (existing) {
+    await Bookmark.deleteOne({ _id: existing._id });
+    publish({ type: "post.unbookmarked", entity: "post", entityId: postId, actorId });
+    return { bookmarked: false };
+  }
+  await Bookmark.create({
+    seedKey: makeSeedKey("bookmark"),
+    userId: oid(actorId),
+    postId: oid(postId),
+  });
+  publish({ type: "post.bookmarked", entity: "post", entityId: postId, actorId });
+  return { bookmarked: true };
+}
+
+/**
+ * The caller's saved posts, newest-saved first, cursor-paginated on the
+ * bookmark's createdAt. Posts that are no longer visible to the caller are
+ * filtered out at read time (hidden posts only survive for their author;
+ * deleted posts drop out entirely) so the list never leaks private content.
+ */
+export async function getBookmarks(
+  userId: string,
+  cursorRaw: string | null,
+  limit: number,
+): Promise<{ posts: HydratedPost[]; nextCursor: string | null }> {
+  await connectDB();
+  const cursor: Cursor | null = decodeCursor(cursorRaw);
+  const rows = (await Bookmark.find({ userId: oid(userId), ...cursorFilter(cursor) })
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(limit + 1)
+    .lean()) as (BookmarkRecord & { _id: Types.ObjectId; createdAt: Date })[];
+
+  const postIds = rows.map((r) => r.postId);
+  const posts = postIds.length
+    ? ((await Post.find({ _id: { $in: postIds } }).select(POST_PROJECTION).lean()) as LeanPost[])
+    : [];
+  const byId = new Map(posts.map((p) => [p._id.toString(), p]));
+
+  // Visibility at read time: drop deleted posts, hidden posts (unless the
+  // caller authored them), and posts by private authors the caller cannot see.
+  const visible: LeanPost[] = [];
+  for (const row of rows) {
+    const post = byId.get(row.postId.toString());
+    if (!post) continue;
+    if (post.hidden && post.authorId.toString() !== userId) continue;
+    visible.push(post);
+  }
+  const authorIds = [...new Set(visible.map((p) => p.authorId.toString()))];
+  const authors = authorIds.length
+    ? ((await User.find({ _id: { $in: authorIds.map(oid) } })
+        .select("isPrivate")
+        .lean()) as LeanUser[])
+    : [];
+  const authorMap = new Map(authors.map((a) => [a._id.toString(), a]));
+  const filtered: LeanPost[] = [];
+  for (const post of visible) {
+    const author = authorMap.get(post.authorId.toString());
+    if (author && !(await canViewAuthorPosts(author, userId))) continue;
+    filtered.push(post);
+  }
+
+  const hasMore = rows.length > limit;
+  const pageRows = hasMore ? rows.slice(0, limit) : rows;
+  const pageIds = new Set(pageRows.map((r) => r.postId.toString()));
+  const page = filtered.filter((p) => pageIds.has(p._id.toString()));
+  const last = pageRows[pageRows.length - 1];
+  return {
+    posts: await hydratePosts(page, userId),
+    nextCursor: hasMore && last ? encodeCursor(last.createdAt, last._id.toString()) : null,
+  };
+}
+
 export async function deletePost(actorId: string, postId: string): Promise<void> {
   await connectDB();
   const post = (await Post.findById(postId).select("_id authorId parentId").lean()) as {
@@ -375,6 +473,7 @@ export async function deletePost(actorId: string, postId: string): Promise<void>
   await Post.findByIdAndDelete(oid(postId));
   await Like.deleteMany({ postId: oid(postId) });
   await Repost.deleteMany({ postId: oid(postId) });
+  await Bookmark.deleteMany({ postId: oid(postId) });
   await User.findByIdAndUpdate(oid(actorId), { $inc: { postCount: -1 } });
   if (post.parentId) {
     await Post.findByIdAndUpdate(post.parentId, { $inc: { replyCount: -1 } });

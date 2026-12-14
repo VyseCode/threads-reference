@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
 import { connectDB } from "@/lib/db";
 import {
+  Bookmark,
   Draft,
   Follow,
   Like,
@@ -405,6 +406,27 @@ async function seed() {
     );
   }
 
+  // Bookmarks: nova saved a few posts for later (private — never counted publicly)
+  const bookmarkPlan: [string, string][] = [
+    ["nova_builds", "post-arc-4"],
+    ["nova_builds", "post-design-1"],
+    ["nova_builds", "post-essay-1"],
+    ["mira_codes", "post-arc-8"],
+  ];
+  for (const [user, postKey] of bookmarkPlan) {
+    await Bookmark.findOneAndUpdate(
+      { seedKey: `bookmark-${user}-${postKey}` },
+      {
+        $set: {
+          seedKey: `bookmark-${user}-${postKey}`,
+          userId: byName(user),
+          postId: postIds.get(postKey)!,
+        },
+      },
+      { upsert: true, setDefaultsOnInsert: true },
+    );
+  }
+
   // One draft for nova so the drafts queue isn't empty on first load
   await Draft.findOneAndUpdate(
     { seedKey: "draft-nova-welcome" },
@@ -452,7 +474,7 @@ async function seed() {
   }
 
   // --- Counts table ---
-  const [users, posts, likes, reposts, follows, notifications, topics, topicPosts, drafts] =
+  const [users, posts, likes, reposts, follows, notifications, topics, topicPosts, drafts, bookmarks] =
     await Promise.all([
       User.countDocuments({}),
       Post.countDocuments({}),
@@ -463,6 +485,7 @@ async function seed() {
       Topic.countDocuments({}),
       TopicPost.countDocuments({}),
       Draft.countDocuments({}),
+      Bookmark.countDocuments({}),
     ]);
   console.log("Weave seed complete (idempotent — safe to re-run):");
   console.log(`  users:         ${users}`);
@@ -474,6 +497,7 @@ async function seed() {
   console.log(`  topics:        ${topics}`);
   console.log(`  topicPosts:    ${topicPosts}`);
   console.log(`  drafts:        ${drafts}`);
+  console.log(`  bookmarks:     ${bookmarks}`);
   console.log(`Demo password for all seeded accounts: ${DEMO_PASSWORD}`);
   console.log("Demo accounts: nova@weave.test (main), mira@weave.test, eli@weave.test, wren@weave.test (private)");
 

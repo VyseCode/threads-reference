@@ -5,6 +5,7 @@ import { api, formatCount, formatRelativeTime } from "@/components/api";
 import type { Post } from "@/components/types";
 import { Avatar, Button, IconButton, Menu, MenuItem } from "@/components/ui";
 import {
+  BookmarkIcon,
   EyeOffIcon,
   HeartIcon,
   MoreIcon,
@@ -87,6 +88,7 @@ export function PostCard({
   const [likeCount, setLikeCount] = useState(post.likeCount);
   const [reposted, setReposted] = useState(post.repostedByMe);
   const [repostCount, setRepostCount] = useState(post.repostCount);
+  const [bookmarked, setBookmarked] = useState(post.bookmarkedByMe);
   const [likePop, setLikePop] = useState(false);
 
   if (post.deleted) {
@@ -140,6 +142,21 @@ export function PostCard({
       setReposted(prev);
       setRepostCount(prevCount);
       handlers.toast("Could not repost. Try again.", "error");
+    }
+  };
+
+  const doBookmark = async () => {
+    const prev = bookmarked;
+    setBookmarked(!bookmarked);
+    try {
+      const res = await api<{ bookmarked: boolean }>(`/api/posts/${post.id}/bookmark`, {
+        method: "POST",
+      });
+      setBookmarked(res.bookmarked);
+      handlers.toast(res.bookmarked ? "Saved to your bookmarks" : "Removed from saved");
+    } catch {
+      setBookmarked(prev);
+      handlers.toast("Could not update bookmark. Try again.", "error");
     }
   };
 
@@ -252,6 +269,15 @@ export function PostCard({
                 }}
               >
                 <QuoteIcon size={16} /> Quote post
+              </MenuItem>
+              <MenuItem
+                onClick={() => {
+                  setMenuOpen(false);
+                  void doBookmark();
+                }}
+              >
+                <BookmarkIcon size={16} filled={bookmarked} />{" "}
+                {bookmarked ? "Remove from saved" : "Save post"}
               </MenuItem>
               {post.isMine && !post.hidden ? (
                 <MenuItem onClick={doHide}>
@@ -388,6 +414,17 @@ export function PostCard({
             className="inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[13px] font-medium transition-colors hover:bg-bg-hover"
           >
             <ShareIcon size={18} />
+          </button>
+          <button
+            type="button"
+            onClick={() => void doBookmark()}
+            aria-label={bookmarked ? "Remove bookmark" : "Bookmark"}
+            aria-pressed={bookmarked}
+            className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[13px] font-medium transition-colors hover:bg-bg-hover ${
+              bookmarked ? "text-text-primary" : ""
+            }`}
+          >
+            <BookmarkIcon size={18} filled={bookmarked} />
           </button>
           <span className="ml-auto text-[12px] text-text-muted">
             {formatCount(post.viewCount)} views

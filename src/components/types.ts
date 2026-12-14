@@ -25,6 +25,7 @@ export type Post = {
   author: Author | null;
   likedByMe: boolean;
   repostedByMe: boolean;
+  bookmarkedByMe: boolean;
   isMine: boolean;
   quote: Post | null;
   deleted?: boolean;
@@ -92,5 +93,6 @@ export type View =
   | { kind: "post"; id: string }
   | { kind: "topic"; slug: string }
   | { kind: "drafts" }
+  | { kind: "saved" }
   | { kind: "insights" }
   | { kind: "settings" };

@@ -90,6 +90,7 @@ export type HydratedPost = {
   author: PublicAuthor | null;
   likedByMe: boolean;
   repostedByMe: boolean;
+  bookmarkedByMe: boolean;
   isMine: boolean;
   quote: HydratedPost | null;
   deleted?: boolean;
@@ -104,6 +105,7 @@ export function hydratePost(
   repostedIds: Set<string>,
   viewerId: string | null,
   quote: HydratedPost | null = null,
+  bookmarkedIds: Set<string> = new Set(),
 ): HydratedPost {
   const author = post.authorId ? (authors.get(post.authorId.toString()) ?? null) : null;
   return {
@@ -126,6 +128,7 @@ export function hydratePost(
     author: author ? publicAuthor(author) : null,
     likedByMe: likedIds.has(post._id.toString()),
     repostedByMe: repostedIds.has(post._id.toString()),
+    bookmarkedByMe: bookmarkedIds.has(post._id.toString()),
     isMine: viewerId !== null && post.authorId?.toString() === viewerId,
     quote,
   };
@@ -152,6 +155,7 @@ export function deletedPlaceholder(id: string): HydratedPost {
     author: null,
     likedByMe: false,
     repostedByMe: false,
+    bookmarkedByMe: false,
     isMine: false,
     quote: null,
     deleted: true,
