@@ -12,6 +12,7 @@ import {
   InsightsView,
   PostDetailView,
   ProfileView,
+  SavedView,
   SearchView,
   SettingsView,
   TopicView,
@@ -20,6 +21,7 @@ import {
 import { Avatar, IconButton, Menu, MenuItem, Modal, Toasts, useToast } from "@/components/ui";
 import {
   ActivityIcon,
+  BookmarkIcon,
   ComposeIcon,
   HomeIcon,
   LayersIcon,
@@ -266,6 +268,13 @@ export default function WeaveApp() {
       onClick: () => navigate({ kind: "drafts" }),
     },
     {
+      id: "saved",
+      label: "Saved",
+      icon: <BookmarkIcon size={24} filled={view.kind === "saved"} />,
+      active: view.kind === "saved",
+      onClick: () => navigate({ kind: "saved" }),
+    },
+    {
       id: "insights",
       label: "Insights",
       icon: <SparklesIcon size={24} />,
@@ -290,7 +299,9 @@ export default function WeaveApp() {
           ? "Activity"
           : view.kind === "drafts"
             ? "Drafts"
-            : view.kind === "insights"
+            : view.kind === "saved"
+              ? "Saved"
+              : view.kind === "insights"
               ? "Insights"
               : view.kind === "settings"
                 ? "Settings"
@@ -393,6 +404,7 @@ export default function WeaveApp() {
             {view.kind === "post" ? <PostDetailView id={view.id} me={me} nav={nav} /> : null}
             {view.kind === "topic" ? <TopicView slug={view.slug} nav={nav} /> : null}
             {view.kind === "drafts" ? <DraftsView nav={nav} /> : null}
+            {view.kind === "saved" ? <SavedView nav={nav} /> : null}
             {view.kind === "insights" ? <InsightsView nav={nav} /> : null}
             {view.kind === "settings" ? <SettingsView me={me} nav={nav} /> : null}
           </div>

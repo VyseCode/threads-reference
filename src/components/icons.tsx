@@ -258,6 +258,14 @@ export function TrashIcon({ size = 18 }: IconProps) {
   );
 }
 
+export function BookmarkIcon({ size = 20, filled }: IconProps) {
+  return (
+    <svg {...base(size, filled)}>
+      <path d="M6 3h12v18l-6-4.5L6 21Z" />
+    </svg>
+  );
+}
+
 export function QuoteIcon({ size = 20 }: IconProps) {
   return (
     <svg {...base(size)}>
