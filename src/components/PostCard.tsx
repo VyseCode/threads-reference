@@ -5,9 +5,11 @@ import { api, formatCount, formatRelativeTime } from "@/components/api";
 import type { Post } from "@/components/types";
 import { Avatar, Button, IconButton, Menu, MenuItem } from "@/components/ui";
 import {
+  CheckIcon,
   EyeOffIcon,
   HeartIcon,
   MoreIcon,
+  PollIcon,
   QuoteIcon,
   ReplyIcon,
   RepostIcon,
@@ -26,6 +28,105 @@ type Handlers = {
   onDeleted: (id: string) => void;
   toast: (message: string, kind?: "success" | "error") => void;
 };
+
+function formatPollEndsIn(endsAt: string): string {
+  const ms = new Date(endsAt).getTime() - Date.now();
+  if (ms <= 0) return "Ended";
+  const minutes = Math.floor(ms / 60000);
+  if (minutes < 60) return `${Math.max(1, minutes)}m left`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h left`;
+  const days = Math.floor(hours / 24);
+  return `${days}d left`;
+}
+
+function PollCard({
+  post,
+  readOnly,
+  onVoted,
+  toast,
+}: {
+  post: Post;
+  readOnly?: boolean;
+  onVoted?: (post: Post) => void;
+  toast: (message: string, kind?: "success" | "error") => void;
+}) {
+  const poll = post.poll;
+  const [busy, setBusy] = useState(false);
+  if (!poll) return null;
+
+  const vote = async (optionIndex: number) => {
+    if (busy || poll.expired || readOnly) return;
+    setBusy(true);
+    try {
+      const res = await api<{ post: Post }>(`/api/posts/${post.id}/poll`, {
+        method: "POST",
+        body: JSON.stringify({ optionIndex }),
+      });
+      onVoted?.(res.post);
+      toast("Vote recorded");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Could not record your vote.", "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-3" role="group" aria-label="Poll">
+      <div className="flex flex-col gap-2">
+        {poll.options.map((option, i) => {
+          const pct = poll.percentages?.[i] ?? 0;
+          const isMine = poll.myVote === i;
+          if (poll.showResults) {
+            return (
+              <button
+                key={i}
+                type="button"
+                disabled={poll.expired || readOnly || busy}
+                onClick={() => void vote(i)}
+                aria-pressed={isMine}
+                className={`relative overflow-hidden rounded-full border px-4 py-2.5 text-left text-[15px] transition-colors ${
+                  isMine
+                    ? "border-text-primary font-semibold text-text-primary"
+                    : "border-border-subtle text-text-secondary hover:border-text-muted"
+                } ${poll.expired || readOnly ? "cursor-default" : "cursor-pointer"}`}
+              >
+                <span
+                  className={`absolute inset-y-0 left-0 ${isMine ? "bg-bg-active" : "bg-bg-hover"}`}
+                  style={{ width: `${pct}%` }}
+                  aria-hidden
+                />
+                <span className="relative flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate">{option}</span>
+                  {isMine ? <CheckIcon size={16} /> : null}
+                  <span className="tabular-nums">{pct}%</span>
+                </span>
+              </button>
+            );
+          }
+          return (
+            <button
+              key={i}
+              type="button"
+              disabled={busy}
+              onClick={() => void vote(i)}
+              className="rounded-full border border-border-subtle px-4 py-2.5 text-left text-[15px] font-medium text-text-primary transition-colors hover:border-text-muted hover:bg-bg-hover disabled:opacity-60"
+            >
+              {option}
+            </button>
+          );
+        })}
+      </div>
+      <p className="mt-2 flex items-center gap-1.5 text-[13px] text-text-muted">
+        <PollIcon size={14} />
+        {poll.totalVotes} {poll.totalVotes === 1 ? "vote" : "votes"} ·{" "}
+        {poll.expired ? "Poll ended" : formatPollEndsIn(poll.endsAt)}
+        {!poll.showResults && !poll.expired ? " · Vote to see results" : ""}
+      </p>
+    </div>
+  );
+}
 
 function renderContent(
   content: string,
@@ -87,6 +188,7 @@ export function PostCard({
   const [likeCount, setLikeCount] = useState(post.likeCount);
   const [reposted, setReposted] = useState(post.repostedByMe);
   const [repostCount, setRepostCount] = useState(post.repostCount);
+  const [pollPost, setPollPost] = useState(post);
   const [likePop, setLikePop] = useState(false);
 
   if (post.deleted) {
@@ -295,6 +397,17 @@ export function PostCard({
           </p>
         ) : null}
 
+        {pollPost.poll ? (
+          <PollCard
+            post={pollPost}
+            onVoted={(updated) => {
+              setPollPost(updated);
+              handlers.onChanged(updated);
+            }}
+            toast={handlers.toast}
+          />
+        ) : null}
+
         {/* Quote embed */}
         {post.quote && !compact ? (
           <button
@@ -316,6 +429,11 @@ export function PostCard({
             <span className="mt-1.5 line-clamp-3 block text-[15px] leading-snug text-text-primary">
               {post.quote.deleted ? "This post was deleted." : post.quote.content}
             </span>
+            {post.quote.poll ? (
+              <span className="mt-2 block" onClick={(e) => e.stopPropagation()}>
+                <PollCard post={post.quote} readOnly toast={handlers.toast} />
+              </span>
+            ) : null}
           </button>
         ) : null}
 

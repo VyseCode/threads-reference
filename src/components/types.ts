@@ -5,6 +5,17 @@ export type Author = {
   avatarColor: string;
 };
 
+export type Poll = {
+  options: string[];
+  voteCounts: number[];
+  totalVotes: number;
+  endsAt: string;
+  expired: boolean;
+  percentages: number[] | null;
+  myVote: number | null;
+  showResults: boolean;
+};
+
 export type Post = {
   id: string;
   content: string;
@@ -15,6 +26,7 @@ export type Post = {
   topicSlugs: string[];
   altText: string;
   spoiler: boolean;
+  poll: Poll | null;
   hidden: boolean;
   likeCount: number;
   replyCount: number;
@@ -72,6 +84,7 @@ export type Draft = {
   topicSlugs: string[];
   altText: string;
   spoiler: boolean;
+  poll: { options: string[]; durationHours: number } | null;
   createdAt: string;
 };
 
