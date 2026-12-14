@@ -7,6 +7,8 @@ import {
   loginSchema,
   notificationReadSchema,
   passwordChangeSchema,
+  pollCreateSchema,
+  pollVoteSchema,
   postCreateSchema,
   profileUpdateSchema,
   quoteCreateSchema,
@@ -15,7 +17,14 @@ import {
   settingsUpdateSchema,
 } from "../../src/lib/schemas";
 import { clampLimit, decodeCursor, encodeCursor } from "../../src/lib/pagination";
-import { escapeRegex, initials, parseMentions, parseTopics } from "../../src/lib/serialize";
+import {
+  escapeRegex,
+  hydratePoll,
+  initials,
+  parseMentions,
+  parseTopics,
+  pollPercentages,
+} from "../../src/lib/serialize";
 
 const oid = "0123456789abcdef01234567";
 
@@ -141,6 +150,68 @@ test("parseMentions and parseTopics extract handles and hashtags", () => {
   assert.deepEqual(parseTopics("shipping #BuildInPublic today #buildinpublic"), ["buildinpublic"]);
   assert.deepEqual(parseMentions("no mentions here"), []);
   assert.deepEqual(parseTopics("no topics"), []);
+});
+
+test("poll create: 2-4 options, 25-char cap, preset durations, distinct options", () => {
+  assert.equal(pollCreateSchema.safeParse({ options: ["Yes", "No"], durationHours: 24 }).success, true);
+  assert.equal(pollCreateSchema.safeParse({ options: ["A", "B", "C", "D"], durationHours: 1 }).success, true);
+  assert.equal(pollCreateSchema.safeParse({ options: ["Only"], durationHours: 24 }).success, false);
+  assert.equal(pollCreateSchema.safeParse({ options: ["A", "B", "C", "D", "E"], durationHours: 24 }).success, false);
+  assert.equal(pollCreateSchema.safeParse({ options: ["x".repeat(26), "B"], durationHours: 24 }).success, false);
+  assert.equal(pollCreateSchema.safeParse({ options: ["Same", "same"], durationHours: 24 }).success, false);
+  assert.equal(pollCreateSchema.safeParse({ options: ["A", "B"], durationHours: 2 }).success, false);
+  assert.equal(pollCreateSchema.safeParse({ options: ["A", "B"], durationHours: 168 }).success, true);
+  assert.equal(pollCreateSchema.safeParse({ options: ["A", "B"], durationHours: 24, extra: 1 }).success, false);
+});
+
+test("poll rides along on post and draft schemas; vote schema bounds the index", () => {
+  assert.equal(
+    postCreateSchema.safeParse({ content: "Pick one", poll: { options: ["A", "B"], durationHours: 6 } }).success,
+    true,
+  );
+  assert.equal(
+    postCreateSchema.safeParse({ content: "Pick one", poll: { options: ["A"], durationHours: 6 } }).success,
+    false,
+  );
+  assert.equal(
+    draftCreateSchema.safeParse({ content: "Later", poll: { options: ["A", "B"], durationHours: 168 } }).success,
+    true,
+  );
+  assert.equal(pollVoteSchema.safeParse({ optionIndex: 0 }).success, true);
+  assert.equal(pollVoteSchema.safeParse({ optionIndex: 3 }).success, true);
+  assert.equal(pollVoteSchema.safeParse({ optionIndex: 4 }).success, false);
+  assert.equal(pollVoteSchema.safeParse({ optionIndex: -1 }).success, false);
+  assert.equal(pollVoteSchema.safeParse({ optionIndex: 1.5 }).success, false);
+});
+
+test("poll percentages: largest-remainder rounding always sums to 100, zero votes stay zero", () => {
+  assert.deepEqual(pollPercentages([1, 1, 1], 3), [34, 33, 33]);
+  assert.deepEqual(pollPercentages([2, 1], 3), [67, 33]);
+  assert.deepEqual(pollPercentages([5, 3, 2], 10), [50, 30, 20]);
+  assert.deepEqual(pollPercentages([0, 0], 0), [0, 0]);
+  assert.deepEqual(pollPercentages([7], 7), [100]);
+  for (const counts of [[1, 2, 3, 4], [9, 1], [3, 3, 3, 1]]) {
+    const total = counts.reduce((a, b) => a + b, 0);
+    assert.equal(pollPercentages(counts, total).reduce((a, b) => a + b, 0), 100);
+  }
+});
+
+test("hydratePoll: results hidden until vote/expiry/author, expired freezes", () => {
+  const endsAt = new Date(Date.now() + 60 * 60 * 1000);
+  const poll = { options: ["A", "B"], voteCounts: [3, 1], endsAt, totalVotes: 4 };
+  const stranger = hydratePoll(poll, null, false);
+  assert.equal(stranger.showResults, false);
+  assert.equal(stranger.percentages, null);
+  assert.equal(stranger.expired, false);
+  const voter = hydratePoll(poll, 1, false);
+  assert.equal(voter.showResults, true);
+  assert.deepEqual(voter.percentages, [75, 25]);
+  const author = hydratePoll(poll, null, true);
+  assert.equal(author.showResults, true);
+  const past = hydratePoll({ ...poll, endsAt: new Date(Date.now() - 1000) }, null, false);
+  assert.equal(past.expired, true);
+  assert.equal(past.showResults, true);
+  assert.deepEqual(past.percentages, [75, 25]);
 });
 
 test("initials handles single and multi-word names", () => {

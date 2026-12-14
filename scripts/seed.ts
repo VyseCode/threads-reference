@@ -6,6 +6,7 @@ import {
   Follow,
   Like,
   Notification,
+  PollVote,
   Post,
   Repost,
   Topic,
@@ -57,6 +58,7 @@ type SeedPost = {
   altText?: string;
   spoiler?: boolean;
   hidden?: boolean;
+  poll?: { options: string[]; durationHours: number };
   hoursAgo: number;
 };
 
@@ -137,6 +139,9 @@ const seedPosts: SeedPost[] = [
   { seedKey: "post-fresh-1", author: "mira_codes", content: "Fresh coat of paint on the composer: alt text, spoiler blur, and a draft queue. Accessibility is a feature, not a checkbox. #design", topics: ["design"], hoursAgo: 3 },
   { seedKey: "post-fresh-2", author: "sam_teaches", content: "Teaching moment: alt text is just good description. My students write better captions now.", parentKey: "post-fresh-1", hoursAgo: 2 },
   { seedKey: "post-fresh-3", author: "nova_builds", content: "Last one tonight: insights are live. Most-replied posts, charted. Go find your most-argued-with thread. #buildinpublic", topics: ["buildinpublic"], hoursAgo: 1 },
+  // --- polls (one live, one already expired) ---
+  { seedKey: "post-poll-live", author: "nova_builds", content: "Community check: what should the next Weave deep-dive be? Vote below — results show after you vote. #buildinpublic", topics: ["buildinpublic"], poll: { options: ["Conversation trees", "Topic story arcs", "Draft queue", "Insights"], durationHours: 24 }, hoursAgo: 2 },
+  { seedKey: "post-poll-expired", author: "mira_codes", content: "Settled last week: tabs or no tabs? The poll has closed, results are frozen. #design", topics: ["design"], poll: { options: ["Tabs", "No tabs"], durationHours: 1 }, hoursAgo: 50 },
 ];
 
 const seedTopics = [
@@ -246,6 +251,14 @@ async function seed() {
           topicSlugs: fixture.topics ?? [],
           altText: fixture.altText ?? "",
           spoiler: fixture.spoiler ?? false,
+          poll: fixture.poll
+            ? {
+                options: fixture.poll.options,
+                voteCounts: fixture.poll.options.map(() => 0),
+                endsAt: new Date(createdAt.getTime() + fixture.poll.durationHours * 60 * 60 * 1000),
+                totalVotes: 0,
+              }
+            : null,
           hidden: fixture.hidden ?? false,
         },
         $setOnInsert: {
@@ -405,6 +418,43 @@ async function seed() {
     );
   }
 
+  // Poll votes: a believable spread on the live poll + frozen votes on the expired one
+  const pollVotePlan: [string, string, number][] = [
+    ["mira_codes", "post-poll-live", 0],
+    ["eli_ships", "post-poll-live", 0],
+    ["zara_codes", "post-poll-live", 1],
+    ["ada_writes", "post-poll-live", 2],
+    ["nova_builds", "post-poll-expired", 0],
+    ["lena_draws", "post-poll-expired", 0],
+    ["cleo_story", "post-poll-expired", 1],
+    ["mira_codes", "post-poll-expired", 0],
+  ];
+  for (const [user, postKey, optionIndex] of pollVotePlan) {
+    await PollVote.findOneAndUpdate(
+      { seedKey: `pollvote-${user}-${postKey}` },
+      {
+        $set: {
+          seedKey: `pollvote-${user}-${postKey}`,
+          userId: byName(user),
+          postId: postIds.get(postKey)!,
+          optionIndex,
+        },
+      },
+      { upsert: true, setDefaultsOnInsert: true },
+    );
+  }
+  for (const postKey of ["post-poll-live", "post-poll-expired"]) {
+    const pid = postIds.get(postKey)!;
+    const post = (await Post.findById(pid).select("poll").lean()) as { poll: { options: string[] } } | null;
+    if (!post?.poll) continue;
+    const rows = await PollVote.find({ postId: pid }).select("optionIndex").lean();
+    const counts = post.poll.options.map(() => 0);
+    for (const row of rows) counts[row.optionIndex] = (counts[row.optionIndex] ?? 0) + 1;
+    await Post.findByIdAndUpdate(pid, {
+      $set: { "poll.voteCounts": counts, "poll.totalVotes": rows.length },
+    });
+  }
+
   // One draft for nova so the drafts queue isn't empty on first load
   await Draft.findOneAndUpdate(
     { seedKey: "draft-nova-welcome" },
@@ -452,7 +502,7 @@ async function seed() {
   }
 
   // --- Counts table ---
-  const [users, posts, likes, reposts, follows, notifications, topics, topicPosts, drafts] =
+  const [users, posts, likes, reposts, follows, notifications, topics, topicPosts, drafts, pollVotes] =
     await Promise.all([
       User.countDocuments({}),
       Post.countDocuments({}),
@@ -463,6 +513,7 @@ async function seed() {
       Topic.countDocuments({}),
       TopicPost.countDocuments({}),
       Draft.countDocuments({}),
+      PollVote.countDocuments({}),
     ]);
   console.log("Weave seed complete (idempotent — safe to re-run):");
   console.log(`  users:         ${users}`);
@@ -474,6 +525,7 @@ async function seed() {
   console.log(`  topics:        ${topics}`);
   console.log(`  topicPosts:    ${topicPosts}`);
   console.log(`  drafts:        ${drafts}`);
+  console.log(`  pollVotes:     ${pollVotes}`);
   console.log(`Demo password for all seeded accounts: ${DEMO_PASSWORD}`);
   console.log("Demo accounts: nova@weave.test (main), mira@weave.test, eli@weave.test, wren@weave.test (private)");
 

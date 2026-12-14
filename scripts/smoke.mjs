@@ -409,6 +409,109 @@ async function main() {
     });
   }
 
+  // Polls: create -> vote -> change vote -> expiry freeze; invalid shapes 400
+  {
+    const created = await jar.fetch("/api/posts", {
+      method: "POST",
+      body: JSON.stringify({
+        content: "Smoke poll: tabs or no tabs? #smoketest",
+        poll: { options: ["Tabs", "No tabs"], durationHours: 24 },
+      }),
+    });
+    check("poll post 201 with poll payload", created.status === 201 && created.body.post?.poll?.options?.length === 2, `got ${created.status}`);
+    const pollId = created.body.post?.id;
+    check("poll starts with zero votes", created.body.post?.poll?.totalVotes === 0);
+    check("author sees live totals (results visible)", created.body.post?.poll?.showResults === true);
+
+    const badCount = await jar.fetch("/api/posts", {
+      method: "POST",
+      body: JSON.stringify({ content: "Bad poll", poll: { options: ["Only"], durationHours: 24 } }),
+    });
+    check("poll with 1 option 400", badCount.status === 400, `got ${badCount.status}`);
+    const badDuration = await jar.fetch("/api/posts", {
+      method: "POST",
+      body: JSON.stringify({ content: "Bad poll", poll: { options: ["A", "B"], durationHours: 2 } }),
+    });
+    check("poll with bad duration 400", badDuration.status === 400, `got ${badDuration.status}`);
+    const badLength = await jar.fetch("/api/posts", {
+      method: "POST",
+      body: JSON.stringify({ content: "Bad poll", poll: { options: ["x".repeat(26), "B"], durationHours: 24 } }),
+    });
+    check("poll option over 25 chars 400", badLength.status === 400, `got ${badLength.status}`);
+
+    // Another user votes; results hidden before voting, visible after.
+    const jar2 = new Jar();
+    await jar2.fetch("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email: "mira@weave.test", password: "Demo1234!" }),
+    });
+    const before = await jar2.fetch(`/api/posts/${pollId}`);
+    check("non-voter sees no percentages", before.body.post?.poll?.percentages === null && before.body.post?.poll?.showResults === false);
+    const vote1 = await jar2.fetch(`/api/posts/${pollId}/poll`, {
+      method: "POST",
+      body: JSON.stringify({ optionIndex: 0 }),
+    });
+    check("vote 200 records choice", vote1.status === 200 && vote1.body.post?.poll?.myVote === 0, `got ${vote1.status}`);
+    check("voter sees results summing to 100", vote1.body.post?.poll?.percentages?.reduce((a, b) => a + b, 0) === 100);
+    check("totalVotes incremented once", vote1.body.post?.poll?.totalVotes === 1);
+
+    // Change vote: still one vote total, bucket moves.
+    const vote2 = await jar2.fetch(`/api/posts/${pollId}/poll`, {
+      method: "POST",
+      body: JSON.stringify({ optionIndex: 1 }),
+    });
+    check("change vote keeps single vote", vote2.status === 200 && vote2.body.post?.poll?.totalVotes === 1 && vote2.body.post?.poll?.myVote === 1, `got ${vote2.status}`);
+    check("changed vote moves the bucket", vote2.body.post?.poll?.voteCounts?.[1] === 1 && vote2.body.post?.poll?.voteCounts?.[0] === 0);
+
+    // Out-of-range option rejected server-side.
+    const badVote = await jar2.fetch(`/api/posts/${pollId}/poll`, {
+      method: "POST",
+      body: JSON.stringify({ optionIndex: 9 }),
+    });
+    check("out-of-range vote 400", badVote.status === 400, `got ${badVote.status}`);
+
+    // Voting on a non-poll post 400 (use a fresh visible post — myPostId is
+    // deleted later in the matrix, and mira may not see every post).
+    const fresh = await jar.fetch("/api/posts", {
+      method: "POST",
+      body: JSON.stringify({ content: "Plain post for the non-poll vote check." }),
+    });
+    const noPoll = await jar2.fetch(`/api/posts/${fresh.body.post.id}/poll`, {
+      method: "POST",
+      body: JSON.stringify({ optionIndex: 0 }),
+    });
+    check("vote on non-poll post 400", noPoll.status === 400, `got ${noPoll.status}`);
+    await jar.fetch(`/api/posts/${fresh.body.post.id}`, { method: "DELETE" });
+
+    // Expired seeded poll rejects votes and shows frozen results.
+    const feed = await jar.fetch("/api/feed?tab=foryou&limit=20");
+    const expired = feed.body.posts?.find((p) => p.poll?.expired);
+    check("expired seeded poll in feed", Boolean(expired?.id));
+    if (expired) {
+      check("expired poll shows results to everyone", expired.poll.showResults === true && Array.isArray(expired.poll.percentages));
+      const late = await jar2.fetch(`/api/posts/${expired.id}/poll`, {
+        method: "POST",
+        body: JSON.stringify({ optionIndex: 0 }),
+      });
+      check("vote on expired poll 400 poll_closed", late.status === 400 && late.body?.error?.code === "poll_closed", `got ${late.status} ${late.body?.error?.code}`);
+    }
+
+    // Draft-held poll publishes through the normal pipeline.
+    const draft = await jar.fetch("/api/drafts", {
+      method: "POST",
+      body: JSON.stringify({
+        content: "Draft poll, publish me.",
+        poll: { options: ["Ship it", "Hold it"], durationHours: 6 },
+      }),
+    });
+    check("draft with poll 201", draft.status === 201 && draft.body.draft?.poll?.options?.length === 2, `got ${draft.status}`);
+    const published = await jar.fetch(`/api/drafts/${draft.body.draft.id}/publish`, { method: "POST" });
+    check("draft poll publishes live", published.status === 201 && published.body.post?.poll?.options?.length === 2 && published.body.post?.poll?.expired === false, `got ${published.status}`);
+
+    // Cleanup: remove the smoke poll post.
+    await jar.fetch(`/api/posts/${pollId}`, { method: "DELETE" });
+  }
+
   // Unauthenticated mutation 401
   {
     const r = await new Jar().fetch("/api/posts", {
