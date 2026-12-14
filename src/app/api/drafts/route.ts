@@ -24,6 +24,7 @@ export async function POST(request: Request) {
       topicSlugs: body.topicSlugs ?? [],
       altText: body.altText ?? "",
       spoiler: body.spoiler ?? false,
+      poll: body.poll ?? null,
     });
     return ok({ draft }, 201);
   } catch (error) {

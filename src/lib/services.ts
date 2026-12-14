@@ -8,6 +8,7 @@ import {
   Follow,
   Like,
   Notification,
+  PollVote,
   Post,
   Repost,
   Topic,
@@ -50,7 +51,7 @@ type LeanPost = PostRecord & { _id: Types.ObjectId; createdAt: Date };
 const USER_PROJECTION =
   "username displayName avatarColor bio link isPrivate hideCounts followerCount followingCount followingCount postCount notifications email";
 const POST_PROJECTION =
-  "authorId content parentId rootId quoteOfId depth topicSlugs altText spoiler hidden likeCount replyCount repostCount quoteCount viewCount createdAt";
+  "authorId content parentId rootId quoteOfId depth topicSlugs altText spoiler poll hidden likeCount replyCount repostCount quoteCount viewCount createdAt";
 
 /** Can `viewerId` see posts by `author`? Private accounts: only self + followers. */
 export async function canViewAuthorPosts(
@@ -100,7 +101,7 @@ export async function hydratePosts(
   ];
   const allAuthorIds = [...new Set([...authorIds, ...quoteIds])];
 
-  const [authors, liked, reposted, quotes] = await Promise.all([
+  const [authors, liked, reposted, pollVotes, quotes] = await Promise.all([
     User.find({ _id: { $in: allAuthorIds.map(oid) } })
       .select("username displayName avatarColor")
       .lean(),
@@ -120,6 +121,14 @@ export async function hydratePosts(
           .select("postId")
           .lean()
       : Promise.resolve([]),
+    viewerId
+      ? PollVote.find({
+          userId: oid(viewerId),
+          postId: { $in: posts.map((p) => p._id) },
+        })
+          .select("postId optionIndex")
+          .lean()
+      : Promise.resolve([]),
     quoteIds.length > 0
       ? Post.find({ _id: { $in: quoteIds.map(oid) } }).select(POST_PROJECTION).lean()
       : Promise.resolve([]),
@@ -137,6 +146,12 @@ export async function hydratePosts(
   const quoteMap = new Map<string, LeanPost>(
     (quotes as LeanPost[]).map((q) => [q._id.toString(), q]),
   );
+  const pollVoteMap = new Map<string, number>(
+    (pollVotes as { postId: Types.ObjectId; optionIndex: number }[]).map((v) => [
+      v.postId.toString(),
+      v.optionIndex,
+    ]),
+  );
 
   return posts.map((post) => {
     let quote: HydratedPost | null = null;
@@ -144,10 +159,10 @@ export async function hydratePosts(
       const qid = post.quoteOfId.toString();
       const qp = quoteMap.get(qid);
       quote = qp
-        ? hydratePost(qp, authorMap, likedIds, repostedIds, viewerId)
+        ? hydratePost(qp, authorMap, likedIds, repostedIds, viewerId, null, pollVoteMap)
         : deletedPlaceholder(qid);
     }
-    return hydratePost(post, authorMap, likedIds, repostedIds, viewerId, quote);
+    return hydratePost(post, authorMap, likedIds, repostedIds, viewerId, quote, pollVoteMap);
   });
 }
 
@@ -222,6 +237,7 @@ export type CreatePostInput = {
   topicSlugs?: string[];
   altText?: string;
   spoiler?: boolean;
+  poll?: { options: string[]; durationHours: number } | null;
 };
 
 export async function createPost(
@@ -259,6 +275,14 @@ export async function createPost(
     topicSlugs: topics,
     altText: input.altText ?? "",
     spoiler: input.spoiler ?? false,
+    poll: input.poll
+      ? {
+          options: input.poll.options,
+          voteCounts: input.poll.options.map(() => 0),
+          endsAt: new Date(Date.now() + input.poll.durationHours * 60 * 60 * 1000),
+          totalVotes: 0,
+        }
+      : null,
     hidden: false,
     likeCount: 0,
     replyCount: 0,
@@ -361,6 +385,73 @@ export async function toggleRepost(
   return { reposted: true, repostCount: updated?.repostCount ?? post.repostCount + 1 };
 }
 
+/**
+ * Cast or change a poll vote. One vote per user (unique {userId, postId});
+ * changing is allowed until the poll closes, after which results freeze.
+ * Visibility goes through loadVisiblePost so private-author polls respect
+ * the same rules as the post itself. Returns the refreshed hydrated post.
+ */
+export async function votePoll(
+  actorId: string,
+  postId: string,
+  optionIndex: number,
+): Promise<HydratedPost> {
+  await connectDB();
+  const post = await loadVisiblePost(postId, actorId);
+  if (!post.poll) throw new ApiError("This post has no poll.", 400);
+  if (optionIndex < 0 || optionIndex >= post.poll.options.length) {
+    throw new ApiError("Choose a valid poll option.", 400);
+  }
+  const endsAt = post.poll.endsAt instanceof Date ? post.poll.endsAt : new Date(post.poll.endsAt);
+  if (endsAt.getTime() <= Date.now()) {
+    throw new ApiError("This poll has ended.", 400, "poll_closed");
+  }
+
+  const existing = await PollVote.findOne({ userId: oid(actorId), postId: oid(postId) });
+  if (existing) {
+    if (existing.optionIndex === optionIndex) {
+      const lean = (await Post.findById(oid(postId)).select(POST_PROJECTION).lean()) as LeanPost;
+      const [hydrated] = await hydratePosts([lean], actorId);
+      return hydrated;
+    }
+    const previousIndex = existing.optionIndex;
+    existing.optionIndex = optionIndex;
+    await existing.save();
+    // Recount every bucket from the vote rows (source of truth) so a change
+    // can never drift the denormalized counters.
+    void previousIndex;
+    const rows = await PollVote.find({ postId: oid(postId) }).select("optionIndex").lean();
+    const counts = post.poll.options.map(() => 0);
+    for (const row of rows) counts[row.optionIndex] = (counts[row.optionIndex] ?? 0) + 1;
+    await Post.findByIdAndUpdate(oid(postId), {
+      $set: { "poll.voteCounts": counts, "poll.totalVotes": rows.length },
+    });
+    publish({ type: "poll.vote_changed", entity: "post", entityId: postId, actorId });
+  } else {
+    try {
+      await PollVote.create({
+        seedKey: makeSeedKey("pollvote"),
+        userId: oid(actorId),
+        postId: oid(postId),
+        optionIndex,
+      });
+    } catch (error) {
+      if (error && typeof error === "object" && (error as { code?: unknown }).code === 11000) {
+        throw new ApiError("You have already voted on this poll.", 409, "conflict");
+      }
+      throw error;
+    }
+    await Post.findByIdAndUpdate(oid(postId), {
+      $inc: { [`poll.voteCounts.${optionIndex}`]: 1, "poll.totalVotes": 1 },
+    });
+    publish({ type: "poll.voted", entity: "post", entityId: postId, actorId });
+  }
+
+  const lean = (await Post.findById(oid(postId)).select(POST_PROJECTION).lean()) as LeanPost;
+  const [hydrated] = await hydratePosts([lean], actorId);
+  return hydrated;
+}
+
 export async function deletePost(actorId: string, postId: string): Promise<void> {
   await connectDB();
   const post = (await Post.findById(postId).select("_id authorId parentId").lean()) as {
@@ -375,6 +466,7 @@ export async function deletePost(actorId: string, postId: string): Promise<void>
   await Post.findByIdAndDelete(oid(postId));
   await Like.deleteMany({ postId: oid(postId) });
   await Repost.deleteMany({ postId: oid(postId) });
+  await PollVote.deleteMany({ postId: oid(postId) });
   await User.findByIdAndUpdate(oid(actorId), { $inc: { postCount: -1 } });
   if (post.parentId) {
     await Post.findByIdAndUpdate(post.parentId, { $inc: { replyCount: -1 } });
@@ -927,6 +1019,7 @@ export async function listDrafts(userId: string) {
     topicSlugs: d.topicSlugs,
     altText: d.altText,
     spoiler: d.spoiler,
+    poll: d.poll ? { options: d.poll.options, durationHours: d.poll.durationHours } : null,
     createdAt: d.createdAt?.toISOString() ?? new Date().toISOString(),
   }));
 }
@@ -940,6 +1033,7 @@ export async function createDraft(
     topicSlugs?: string[];
     altText?: string;
     spoiler?: boolean;
+    poll?: { options: string[]; durationHours: number } | null;
   },
 ) {
   await connectDB();
@@ -952,6 +1046,7 @@ export async function createDraft(
     topicSlugs: input.topicSlugs ?? [],
     altText: input.altText ?? "",
     spoiler: input.spoiler ?? false,
+    poll: input.poll ? { options: input.poll.options, durationHours: input.poll.durationHours } : null,
   });
   return {
     id: draft._id.toString(),
@@ -961,6 +1056,7 @@ export async function createDraft(
     topicSlugs: draft.topicSlugs,
     altText: draft.altText,
     spoiler: draft.spoiler,
+    poll: draft.poll ? { options: draft.poll.options, durationHours: draft.poll.durationHours } : null,
     createdAt: draft.createdAt?.toISOString() ?? new Date().toISOString(),
   };
 }
@@ -976,6 +1072,7 @@ export async function publishDraft(userId: string, draftId: string): Promise<Hyd
     topicSlugs: draft.topicSlugs,
     altText: draft.altText,
     spoiler: draft.spoiler,
+    poll: draft.poll ? { options: draft.poll.options, durationHours: draft.poll.durationHours } : null,
   });
   await Draft.deleteOne({ _id: draft._id });
   return post;

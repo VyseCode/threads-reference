@@ -1015,6 +1015,12 @@ export function DraftsView({ nav }: { nav: Nav }) {
               <p className="text-[15px] leading-snug whitespace-pre-wrap text-text-primary">{d.content}</p>
               <div className="mt-1 flex flex-wrap gap-2 text-[13px] text-text-muted">
                 {d.spoiler ? <span className="rounded-full bg-bg-hover px-2 py-0.5 font-semibold">Spoiler</span> : null}
+                {d.poll ? (
+                  <span className="rounded-full bg-bg-hover px-2 py-0.5 font-semibold">
+                    Poll · {d.poll.options.length} options ·{" "}
+                    {d.poll.durationHours >= 24 ? `${d.poll.durationHours / 24}d` : `${d.poll.durationHours}h`}
+                  </span>
+                ) : null}
                 {d.altText ? <span className="rounded-full bg-bg-hover px-2 py-0.5 font-semibold">Alt text set</span> : null}
                 {d.parentId ? <span className="rounded-full bg-bg-hover px-2 py-0.5 font-semibold">Reply draft</span> : null}
                 {d.quoteOfId ? <span className="rounded-full bg-bg-hover px-2 py-0.5 font-semibold">Quote draft</span> : null}

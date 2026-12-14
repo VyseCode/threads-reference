@@ -59,6 +59,41 @@ export const passwordChangeSchema = z
   })
   .strict();
 
+/** Poll durations offered by the composer (hours). */
+export const POLL_DURATIONS = [1, 6, 24, 168] as const;
+
+const pollOptionSchema = z
+  .string()
+  .trim()
+  .min(1, "Poll options cannot be empty")
+  .max(25, "Poll options are limited to 25 characters");
+
+/** Live poll on a post: options + how long voting stays open. */
+export const pollCreateSchema = z
+  .object({
+    options: z
+      .array(pollOptionSchema)
+      .min(2, "A poll needs at least 2 options")
+      .max(4, "A poll allows at most 4 options"),
+    durationHours: z.union([z.literal(1), z.literal(6), z.literal(24), z.literal(168)], {
+      message: "Poll duration must be 1h, 6h, 24h, or 7d",
+    }),
+  })
+  .strict()
+  .refine((v) => new Set(v.options.map((o) => o.toLowerCase())).size === v.options.length, {
+    message: "Poll options must be different from each other.",
+    path: ["options"],
+  });
+
+/** Poll held in a draft: same shape, clock starts at publish time. */
+export const draftPollCreateSchema = pollCreateSchema;
+
+export const pollVoteSchema = z
+  .object({
+    optionIndex: z.number().int().min(0).max(3),
+  })
+  .strict();
+
 export const postCreateSchema = z
   .object({
     content: z.string().trim().min(1, "Post cannot be empty").max(500, "Posts are limited to 500 characters"),
@@ -67,6 +102,7 @@ export const postCreateSchema = z
     topicSlugs: z.array(z.string().trim().toLowerCase().max(40)).max(5).optional(),
     altText: z.string().trim().max(200).optional(),
     spoiler: z.boolean().optional(),
+    poll: pollCreateSchema.optional(),
   })
   .strict();
 
@@ -78,6 +114,7 @@ export const draftCreateSchema = z
     topicSlugs: z.array(z.string().trim().toLowerCase().max(40)).max(5).optional(),
     altText: z.string().trim().max(200).optional(),
     spoiler: z.boolean().optional(),
+    poll: draftPollCreateSchema.optional(),
   })
   .strict();
 

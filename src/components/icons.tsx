@@ -258,6 +258,14 @@ export function TrashIcon({ size = 18 }: IconProps) {
   );
 }
 
+export function PollIcon({ size = 20 }: IconProps) {
+  return (
+    <svg {...base(size)}>
+      <path d="M5 20V10M12 20V4M19 20v-7" />
+    </svg>
+  );
+}
+
 export function QuoteIcon({ size = 20 }: IconProps) {
   return (
     <svg {...base(size)}>

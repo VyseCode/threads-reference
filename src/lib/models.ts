@@ -27,6 +27,20 @@ export type UserRecord = {
   updatedAt: Date;
 };
 
+/** A live poll attached to a post. `voteCounts[i]` tracks votes for `options[i]`. */
+export type PollRecord = {
+  options: string[];
+  voteCounts: number[];
+  endsAt: Date;
+  totalVotes: number;
+};
+
+/** A poll held in a draft: the clock starts at publish time, not draft time. */
+export type DraftPollRecord = {
+  options: string[];
+  durationHours: number;
+};
+
 export type PostRecord = {
   seedKey: string;
   authorId: Types.ObjectId;
@@ -38,6 +52,7 @@ export type PostRecord = {
   topicSlugs: string[];
   altText: string;
   spoiler: boolean;
+  poll: PollRecord | null;
   hidden: boolean;
   likeCount: number;
   replyCount: number;
@@ -94,6 +109,15 @@ export type TopicPostRecord = {
   position: number;
 };
 
+export type PollVoteRecord = {
+  seedKey: string;
+  userId: Types.ObjectId;
+  postId: Types.ObjectId;
+  optionIndex: number;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
 export type DraftRecord = {
   seedKey: string;
   userId: Types.ObjectId;
@@ -103,6 +127,7 @@ export type DraftRecord = {
   topicSlugs: string[];
   altText: string;
   spoiler: boolean;
+  poll: DraftPollRecord | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -148,6 +173,38 @@ const UserSchema = new Schema<UserRecord>(
 );
 UserSchema.index({ displayName: 1 });
 
+const pollSchema = new Schema<PollRecord>(
+  {
+    options: {
+      type: [String],
+      required: true,
+      validate: {
+        validator: (v: string[]) => v.length >= 2 && v.length <= 4,
+        message: "A poll needs 2 to 4 options.",
+      },
+    },
+    voteCounts: { type: [Number], default: [] },
+    endsAt: { type: Date, required: true },
+    totalVotes: { type: Number, default: 0, min: 0 },
+  },
+  { _id: false },
+);
+
+const draftPollSchema = new Schema<DraftPollRecord>(
+  {
+    options: {
+      type: [String],
+      required: true,
+      validate: {
+        validator: (v: string[]) => v.length >= 2 && v.length <= 4,
+        message: "A poll needs 2 to 4 options.",
+      },
+    },
+    durationHours: { type: Number, required: true, min: 1 },
+  },
+  { _id: false },
+);
+
 const PostSchema = new Schema<PostRecord>(
   {
     seedKey: { type: String, required: true, unique: true, index: true },
@@ -160,6 +217,7 @@ const PostSchema = new Schema<PostRecord>(
     topicSlugs: { type: [String], default: [] },
     altText: { type: String, default: "", maxlength: 200 },
     spoiler: { type: Boolean, default: false },
+    poll: { type: pollSchema, default: null },
     hidden: { type: Boolean, default: false },
     likeCount: { type: Number, default: 0, min: 0 },
     replyCount: { type: Number, default: 0, min: 0 },
@@ -248,6 +306,18 @@ const TopicPostSchema = new Schema<TopicPostRecord>(
 );
 TopicPostSchema.index({ topicSlug: 1, position: 1 }, { unique: true });
 
+const PollVoteSchema = new Schema<PollVoteRecord>(
+  {
+    seedKey: { type: String, required: true, unique: true, index: true },
+    userId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
+    postId: { type: Schema.Types.ObjectId, ref: "Post", required: true, index: true },
+    optionIndex: { type: Number, required: true, min: 0, max: 3 },
+  },
+  commonOptions,
+);
+PollVoteSchema.index({ userId: 1, postId: 1 }, { unique: true });
+PollVoteSchema.index({ postId: 1, optionIndex: 1 });
+
 const DraftSchema = new Schema<DraftRecord>(
   {
     seedKey: { type: String, required: true, unique: true, index: true },
@@ -258,6 +328,7 @@ const DraftSchema = new Schema<DraftRecord>(
     topicSlugs: { type: [String], default: [] },
     altText: { type: String, default: "", maxlength: 200 },
     spoiler: { type: Boolean, default: false },
+    poll: { type: draftPollSchema, default: null },
   },
   commonOptions,
 );
@@ -283,3 +354,6 @@ export const TopicPost: Model<TopicPostRecord> =
   model<TopicPostRecord>("TopicPost", TopicPostSchema);
 export const Draft: Model<DraftRecord> =
   (models.Draft as Model<DraftRecord>) ?? model<DraftRecord>("Draft", DraftSchema);
+export const PollVote: Model<PollVoteRecord> =
+  (models.PollVote as Model<PollVoteRecord>) ??
+  model<PollVoteRecord>("PollVote", PollVoteSchema);
